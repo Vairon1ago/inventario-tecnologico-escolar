@@ -439,13 +439,22 @@ function getHTML(): string {
         <!-- Filtros de reporte -->
         <div class="card" style="margin-bottom:20px;">
           <div style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;">
-            <div style="flex:1;min-width:200px;">
+            <div style="flex:1;min-width:220px;">
               <label style="font-size:13px;font-weight:600;color:#374151;display:block;margin-bottom:5px;">Tipo de Reporte</label>
               <select id="tipo-reporte" onchange="onTipoReporteChange()" style="width:100%;">
-                <option value="inventario">Inventario Completo</option>
-                <option value="garantias">Reporte de Garantías</option>
-                <option value="por-sala">Reporte por Sala</option>
-                <option value="auditoria">Log de Auditoría</option>
+                <optgroup label="📋 Generales">
+                  <option value="inventario">Inventario Completo</option>
+                  <option value="garantias">Reporte de Garantías</option>
+                  <option value="por-sala">Reporte por Sala</option>
+                  <option value="financiero">Reporte Financiero (valores)</option>
+                  <option value="novedades">Reporte de Novedades</option>
+                  <option value="prestamos">Reporte de Préstamos</option>
+                  <option value="profesores">Reporte de Profesores</option>
+                  <option value="auditoria">Log de Auditoría</option>
+                </optgroup>
+                <optgroup label="💻 Por Tipo de Dispositivo" id="optgroup-tipos"></optgroup>
+                <optgroup label="🔄 Por Estado" id="optgroup-estados"></optgroup>
+                <optgroup label="🏢 Por Propietario" id="optgroup-propietarios"></optgroup>
               </select>
             </div>
             <div style="flex:1;min-width:200px;" id="filtro-sala-reporte-wrap">
@@ -491,14 +500,24 @@ function getHTML(): string {
                 <label>Tipo de información solicitada *</label>
                 <select id="sol-tipo" required>
                   <option value="">-- Seleccione --</option>
-                  <option value="Inventario completo de dispositivos">Inventario completo de dispositivos</option>
-                  <option value="Reporte por sala específica">Reporte por sala específica</option>
-                  <option value="Reporte de garantías">Reporte de garantías</option>
-                  <option value="Reporte de dispositivos activos">Reporte de dispositivos activos</option>
-                  <option value="Reporte de dispositivos dados de baja">Reporte de dispositivos dados de baja</option>
-                  <option value="Reporte financiero / valor inventario">Reporte financiero / valor inventario</option>
-                  <option value="Reporte de novedades recientes">Reporte de novedades recientes</option>
-                  <option value="Otro (especificar abajo)">Otro (especificar abajo)</option>
+                  <optgroup label="📋 Reportes Generales">
+                    <option value="Inventario completo de dispositivos">Inventario completo de dispositivos</option>
+                    <option value="Reporte por sala específica">Reporte por sala específica</option>
+                    <option value="Reporte de garantías">Reporte de garantías</option>
+                    <option value="Reporte financiero / valor inventario">Reporte financiero / valor inventario</option>
+                    <option value="Reporte de novedades recientes">Reporte de novedades recientes</option>
+                    <option value="Reporte de préstamos">Reporte de préstamos</option>
+                    <option value="Reporte de profesores">Reporte de profesores</option>
+                  </optgroup>
+                  <optgroup label="🔄 Por Estado del Dispositivo">
+                    <option value="Reporte de dispositivos activos">Reporte de dispositivos activos</option>
+                    <option value="Reporte de dispositivos en mantenimiento">Reporte de dispositivos en mantenimiento</option>
+                    <option value="Reporte de dispositivos dados de baja">Reporte de dispositivos dados de baja</option>
+                  </optgroup>
+                  <optgroup label="💻 Por Tipo de Dispositivo" id="sol-optgroup-tipos"></optgroup>
+                  <optgroup label="📝 Otro">
+                    <option value="Otro (especificar abajo)">Otro (especificar abajo)</option>
+                  </optgroup>
                 </select>
               </div>
               <div class="form-group">
@@ -856,6 +875,9 @@ const PERMISOS = {
       { section: 'Operación', items: [
         { id: 'prestamos', icon: 'fa-handshake', label: 'Préstamos (Privado)' },
         { id: 'auditoria', icon: 'fa-search', label: 'Mi Auditoría' },
+      ]},
+      { section: 'Reportes', items: [
+        { id: 'solicitar-reporte', icon: 'fa-file-signature', label: 'Solicitar Reporte' },
       ]},
     ],
     defaultPage: 'dashboard-profesor',
@@ -1638,7 +1660,11 @@ let reporteData=[];
 function onTipoReporteChange(){
   const tipo=$('tipo-reporte').value;
   const wrap=$('filtro-sala-reporte-wrap');
-  if(tipo==='auditoria') wrap.style.display='none';
+  // Reportes que NO usan filtro por sala
+  const sinSala=['auditoria','financiero','profesores','prestamos','novedades'];
+  const esPorPropietario=tipo.startsWith('propietario:');
+  const esPorEstado=tipo.startsWith('estado:');
+  if(sinSala.includes(tipo)||esPorPropietario||esPorEstado) wrap.style.display='none';
   else wrap.style.display='block';
 }
 function populateFiltroSalaReporte(){
@@ -1646,6 +1672,19 @@ function populateFiltroSalaReporte(){
   if(!sel) return;
   sel.innerHTML='<option value="">Todas las salas</option>';
   catalogData.salas.forEach(s=>sel.innerHTML+=\`<option value="\${s.id}">\${s.nombre_sala}</option>\`);
+  // Poblar optgroups dinámicos con tipos / estados / propietarios
+  const ogTipos=$('optgroup-tipos');
+  if(ogTipos){
+    ogTipos.innerHTML=catalogData.tipos.map(t=>\`<option value="tipo:\${t.id}">Reporte de \${t.nombre_tipo}</option>\`).join('');
+  }
+  const ogEstados=$('optgroup-estados');
+  if(ogEstados){
+    ogEstados.innerHTML=catalogData.estados.map(e=>\`<option value="estado:\${e.id}">Dispositivos \${e.estado}</option>\`).join('');
+  }
+  const ogProp=$('optgroup-propietarios');
+  if(ogProp){
+    ogProp.innerHTML=catalogData.propietarios.map(p=>\`<option value="propietario:\${p.id}">Propietario: \${p.nombre_propietario}</option>\`).join('');
+  }
 }
 async function generarReporte(){
   const tipo=$('tipo-reporte').value;
@@ -1654,7 +1693,26 @@ async function generarReporte(){
   $('btn-export-csv').style.display='none';
   try{
     let url,titulo,headers;
-    if(tipo==='inventario'){
+    // ----- Reportes dinámicos: por tipo de dispositivo / estado / propietario -----
+    if(tipo.startsWith('tipo:')){
+      const tipoId=tipo.split(':')[1];
+      const t=catalogData.tipos.find(x=>x.id==tipoId);
+      url='/api/reportes/por-tipo/'+tipoId+(sala?'?sala_id='+sala:'');
+      titulo='Reporte de '+(t?t.nombre_tipo:'Tipo '+tipoId);
+      headers='<tr><th>Código</th><th>Marca</th><th>Modelo</th><th>Serie</th><th>Estado</th><th>Sala</th><th>Custodio</th><th>F. Adquisición</th><th>Valor</th><th>Garantía</th></tr>';
+    }else if(tipo.startsWith('estado:')){
+      const estadoId=tipo.split(':')[1];
+      const e=catalogData.estados.find(x=>x.id==estadoId);
+      url='/api/reportes/por-estado/'+estadoId;
+      titulo='Dispositivos '+(e?e.estado:'Estado '+estadoId);
+      headers='<tr><th>Código</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Sala</th><th>Custodio</th><th>F. Adquisición</th><th>Valor</th></tr>';
+    }else if(tipo.startsWith('propietario:')){
+      const propId=tipo.split(':')[1];
+      const p=catalogData.propietarios.find(x=>x.id==propId);
+      url='/api/reportes/por-propietario/'+propId;
+      titulo='Dispositivos de '+(p?p.nombre_propietario:'Propietario '+propId);
+      headers='<tr><th>Código</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Estado</th><th>Sala</th><th>F. Adquisición</th><th>Valor</th></tr>';
+    }else if(tipo==='inventario'){
       url='/api/reportes/inventario-completo'+(sala?'?sala_id='+sala:'');
       titulo='Inventario Completo';
       headers='<tr><th>Código</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Estado</th><th>Sala</th><th>Custodio</th><th>F. Adquisición</th><th>Valor</th><th>Garantía</th></tr>';
@@ -1665,6 +1723,22 @@ async function generarReporte(){
     }else if(tipo==='por-sala'&&sala){
       url='/api/reportes/por-sala/'+sala;
       titulo='Reporte por Sala';
+    }else if(tipo==='financiero'){
+      url='/api/reportes/financiero';
+      titulo='Reporte Financiero del Inventario';
+      headers='<tr><th>Categoría</th><th>Concepto</th><th>Cantidad</th><th>Valor Total</th><th>Valor Promedio</th></tr>';
+    }else if(tipo==='novedades'){
+      url='/api/reportes/novedades';
+      titulo='Reporte de Novedades';
+      headers='<tr><th>Fecha</th><th>Tipo Novedad</th><th>Dispositivo</th><th>Tipo Disp.</th><th>Sala</th><th>Registró</th><th>Descripción</th></tr>';
+    }else if(tipo==='prestamos'){
+      url='/api/reportes/prestamos';
+      titulo='Reporte de Préstamos';
+      headers='<tr><th>Dispositivo</th><th>Tipo</th><th>Estudiante</th><th>Profesor Autoriza</th><th>F. Préstamo</th><th>F. Dev. Esperada</th><th>F. Dev. Real</th><th>Estado</th></tr>';
+    }else if(tipo==='profesores'){
+      url='/api/reportes/profesores';
+      titulo='Reporte de Profesores';
+      headers='<tr><th>Nombre</th><th>Documento</th><th>Email</th><th>Departamento</th><th>Salas a Cargo</th><th>Dispositivos</th><th>Salas</th><th>Activo</th></tr>';
     }else if(tipo==='auditoria'){
       url='/api/reportes/auditoria?limit=500';
       titulo='Log de Auditoría';
@@ -1678,7 +1752,72 @@ async function generarReporte(){
     reporteData=data;
     $('reporte-titulo').textContent=titulo+\` (\${data.length} registros)\`;
     let bodyHTML='';
-    if(tipo==='inventario'){
+    if(tipo.startsWith('tipo:')){
+      bodyHTML=data.map(d=>\`<tr>
+        <td style="font-family:monospace;font-size:12px;">\${d.codigo_patrimonial}</td>
+        <td>\${d.marca||'-'}</td><td>\${d.modelo||'-'}</td>
+        <td style="font-size:12px;">\${d.numero_serie||'-'}</td>
+        <td>\${statusBadge(d.estado_nombre)}</td>
+        <td style="font-size:12px;">\${d.nombre_sala||'-'}</td>
+        <td style="font-size:12px;">\${d.profesor_custodio||'-'}</td>
+        <td style="font-size:12px;">\${fmtDate(d.fecha_adquisicion)}</td>
+        <td style="font-size:12px;">\${d.valor_adquisicion?fmt(d.valor_adquisicion):'-'}</td>
+        <td>\${statusBadge(d.estado_garantia)}</td></tr>\`).join('');
+    }else if(tipo.startsWith('estado:')){
+      bodyHTML=data.map(d=>\`<tr>
+        <td style="font-family:monospace;font-size:12px;">\${d.codigo_patrimonial}</td>
+        <td style="font-size:12px;">\${d.nombre_tipo||'-'}</td>
+        <td>\${d.marca||'-'}</td><td>\${d.modelo||'-'}</td>
+        <td style="font-size:12px;">\${d.nombre_sala||'-'}</td>
+        <td style="font-size:12px;">\${d.profesor_custodio||'-'}</td>
+        <td style="font-size:12px;">\${fmtDate(d.fecha_adquisicion)}</td>
+        <td style="font-size:12px;">\${d.valor_adquisicion?fmt(d.valor_adquisicion):'-'}</td></tr>\`).join('');
+    }else if(tipo.startsWith('propietario:')){
+      bodyHTML=data.map(d=>\`<tr>
+        <td style="font-family:monospace;font-size:12px;">\${d.codigo_patrimonial}</td>
+        <td style="font-size:12px;">\${d.nombre_tipo||'-'}</td>
+        <td>\${d.marca||'-'}</td><td>\${d.modelo||'-'}</td>
+        <td>\${statusBadge(d.estado_nombre)}</td>
+        <td style="font-size:12px;">\${d.nombre_sala||'-'}</td>
+        <td style="font-size:12px;">\${fmtDate(d.fecha_adquisicion)}</td>
+        <td style="font-size:12px;">\${d.valor_adquisicion?fmt(d.valor_adquisicion):'-'}</td></tr>\`).join('');
+    }else if(tipo==='financiero'){
+      bodyHTML=data.map(r=>\`<tr>
+        <td><span class="badge badge-blue">\${r.categoria}</span></td>
+        <td><strong>\${r.concepto}</strong></td>
+        <td>\${r.cantidad}</td>
+        <td style="font-weight:600;">\${fmt(r.valor_total)}</td>
+        <td>\${r.valor_promedio?fmt(r.valor_promedio):'-'}</td></tr>\`).join('');
+    }else if(tipo==='novedades'){
+      bodyHTML=data.map(n=>\`<tr>
+        <td style="font-size:12px;white-space:nowrap;">\${fmtDateTime(n.fecha_novedad)}</td>
+        <td><span class="badge badge-blue">\${n.tipo_novedad||'-'}</span></td>
+        <td style="font-family:monospace;font-size:12px;">\${n.codigo_patrimonial||'-'}<br><span style="font-size:11px;color:#64748b;">\${n.marca||''} \${n.modelo||''}</span></td>
+        <td style="font-size:12px;">\${n.nombre_tipo||'-'}</td>
+        <td style="font-size:12px;">\${n.nombre_sala||'-'}</td>
+        <td style="font-size:12px;">\${n.registrado_por||'-'}</td>
+        <td style="font-size:12px;">\${(n.descripcion||'-').substring(0,80)}</td></tr>\`).join('');
+    }else if(tipo==='prestamos'){
+      bodyHTML=data.map(p=>\`<tr>
+        <td style="font-family:monospace;font-size:12px;">\${p.codigo_patrimonial||'-'}<br><span style="font-size:11px;color:#64748b;">\${p.marca||''} \${p.modelo||''}</span></td>
+        <td style="font-size:12px;">\${p.nombre_tipo||'-'}</td>
+        <td>\${p.estudiante_solicitante}</td>
+        <td style="font-size:12px;">\${p.profesor_autoriza||'-'}</td>
+        <td style="font-size:12px;">\${fmtDateTime(p.fecha_prestamo)}</td>
+        <td style="font-size:12px;">\${fmtDate(p.fecha_devolucion_esperada)}</td>
+        <td style="font-size:12px;">\${p.fecha_devolucion_real?fmtDate(p.fecha_devolucion_real):'-'}</td>
+        <td>\${statusBadge(p.estado)}</td></tr>\`).join('');
+    }else if(tipo==='profesores'){
+      bodyHTML=data.map(p=>\`<tr>
+        <td><strong>\${p.nombre_completo}</strong></td>
+        <td style="font-size:12px;">\${p.documento_identidad||'-'}</td>
+        <td style="font-size:12px;">\${p.email||'-'}</td>
+        <td style="font-size:12px;">\${p.departamento||'-'}</td>
+        <td>\${p.salas_a_cargo||0}</td>
+        <td>\${p.dispositivos_a_cargo||0}</td>
+        <td style="font-size:12px;">\${p.salas||'-'}</td>
+        <td>\${p.activo?'<span class="badge badge-green">Activo</span>':'<span class="badge badge-red">Inactivo</span>'}</td></tr>\`).join('');
+    }else if(tipo==='inventario'){
       bodyHTML=data.map(d=>\`<tr>
         <td style="font-family:monospace;font-size:12px;">\${d.codigo_patrimonial}</td>
         <td style="font-size:12px;">\${d.nombre_tipo||'-'}</td><td>\${d.marca||'-'}</td><td>\${d.modelo||'-'}</td>
@@ -1736,6 +1875,11 @@ function populateSolSalas(){
   const sel=$('sol-sala');if(!sel) return;
   sel.innerHTML='<option value="">No aplica / Todas las salas</option>';
   catalogData.salas.forEach(s=>sel.innerHTML+=\`<option value="\${s.nombre_sala}">\${s.nombre_sala}</option>\`);
+  // Poblar dinámicamente las opciones de TIPO de dispositivo en el formulario de solicitud
+  const og=$('sol-optgroup-tipos');
+  if(og){
+    og.innerHTML=catalogData.tipos.map(t=>\`<option value="Reporte de \${t.nombre_tipo}">Reporte de \${t.nombre_tipo}</option>\`).join('');
+  }
 }
 async function enviarSolicitudReporte(e){
   e.preventDefault();

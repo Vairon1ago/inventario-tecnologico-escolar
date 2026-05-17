@@ -142,6 +142,225 @@ reportes.get('/auditoria', async (c) => {
   }
 })
 
+// ============================================================
+// REPORTES DINÁMICOS POR TIPO DE DISPOSITIVO
+// Ejemplo: /api/reportes/por-tipo/3 (donde 3 = Smart TV)
+// ============================================================
+reportes.get('/por-tipo/:tipo_id', async (c) => {
+  try {
+    const tipo_id = c.req.param('tipo_id')
+    const { sala_id } = c.req.query()
+    let where = `WHERE d.tipo_id = ?`
+    const binds: any[] = [tipo_id]
+    if (sala_id) { where += ` AND d.sala_actual_id = ?`; binds.push(parseInt(sala_id)) }
+    const tipo = await c.env.DB.prepare('SELECT * FROM tipos_dispositivo WHERE id=?').bind(tipo_id).first()
+    const result = await c.env.DB.prepare(`
+      SELECT d.id, d.codigo_patrimonial, d.numero_serie, d.marca, d.modelo,
+        td.nombre_tipo,
+        p.nombre_propietario,
+        ed.estado as estado_nombre,
+        s.nombre_sala, s.ubicacion_fisica,
+        u.nombre_completo as profesor_custodio,
+        d.fecha_adquisicion, d.valor_adquisicion,
+        ROUND(julianday('now') - julianday(d.fecha_adquisicion)) as dias_en_uso,
+        CASE WHEN g.fecha_fin >= date('now') THEN 'Vigente' WHEN g.fecha_fin IS NULL THEN 'Sin garantía' ELSE 'Vencida' END as estado_garantia,
+        g.fecha_fin as garantia_hasta
+      FROM dispositivos d
+      LEFT JOIN tipos_dispositivo td ON d.tipo_id = td.id
+      LEFT JOIN propietarios p ON d.propietario_id = p.id
+      LEFT JOIN estados_dispositivo ed ON d.estado_id = ed.id
+      LEFT JOIN salas s ON d.sala_actual_id = s.id
+      LEFT JOIN profesores pr ON s.profesor_custodio_id = pr.id
+      LEFT JOIN usuarios u ON pr.usuario_id = u.id
+      LEFT JOIN garantias g ON g.dispositivo_id = d.id
+      ${where}
+      ORDER BY d.codigo_patrimonial`).bind(...binds).all()
+    return c.json({ success: true, data: result.results, meta: { tipo } })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTES POR ESTADO (Activos, En Mantenimiento, Dados de Baja)
+// Ejemplo: /api/reportes/por-estado/1
+// ============================================================
+reportes.get('/por-estado/:estado_id', async (c) => {
+  try {
+    const estado_id = c.req.param('estado_id')
+    const estado = await c.env.DB.prepare('SELECT * FROM estados_dispositivo WHERE id=?').bind(estado_id).first()
+    const result = await c.env.DB.prepare(`
+      SELECT d.id, d.codigo_patrimonial, d.numero_serie, d.marca, d.modelo,
+        td.nombre_tipo,
+        p.nombre_propietario,
+        ed.estado as estado_nombre,
+        s.nombre_sala, s.ubicacion_fisica,
+        u.nombre_completo as profesor_custodio,
+        d.fecha_adquisicion, d.valor_adquisicion
+      FROM dispositivos d
+      LEFT JOIN tipos_dispositivo td ON d.tipo_id = td.id
+      LEFT JOIN propietarios p ON d.propietario_id = p.id
+      LEFT JOIN estados_dispositivo ed ON d.estado_id = ed.id
+      LEFT JOIN salas s ON d.sala_actual_id = s.id
+      LEFT JOIN profesores pr ON s.profesor_custodio_id = pr.id
+      LEFT JOIN usuarios u ON pr.usuario_id = u.id
+      WHERE d.estado_id = ?
+      ORDER BY d.codigo_patrimonial`).bind(estado_id).all()
+    return c.json({ success: true, data: result.results, meta: { estado } })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTE POR PROPIETARIO
+// ============================================================
+reportes.get('/por-propietario/:propietario_id', async (c) => {
+  try {
+    const propietario_id = c.req.param('propietario_id')
+    const propietario = await c.env.DB.prepare('SELECT * FROM propietarios WHERE id=?').bind(propietario_id).first()
+    const result = await c.env.DB.prepare(`
+      SELECT d.id, d.codigo_patrimonial, d.numero_serie, d.marca, d.modelo,
+        td.nombre_tipo, ed.estado as estado_nombre,
+        s.nombre_sala, p.nombre_propietario,
+        d.fecha_adquisicion, d.valor_adquisicion
+      FROM dispositivos d
+      LEFT JOIN tipos_dispositivo td ON d.tipo_id = td.id
+      LEFT JOIN propietarios p ON d.propietario_id = p.id
+      LEFT JOIN estados_dispositivo ed ON d.estado_id = ed.id
+      LEFT JOIN salas s ON d.sala_actual_id = s.id
+      WHERE d.propietario_id = ?
+      ORDER BY d.codigo_patrimonial`).bind(propietario_id).all()
+    return c.json({ success: true, data: result.results, meta: { propietario } })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTE FINANCIERO (valor por tipo, propietario, sala)
+// ============================================================
+reportes.get('/financiero', async (c) => {
+  try {
+    const porTipo = await c.env.DB.prepare(`
+      SELECT td.nombre_tipo, COUNT(*) as cantidad,
+        SUM(d.valor_adquisicion) as valor_total,
+        AVG(d.valor_adquisicion) as valor_promedio
+      FROM dispositivos d JOIN tipos_dispositivo td ON d.tipo_id=td.id
+      GROUP BY td.nombre_tipo ORDER BY valor_total DESC`).all()
+    const porSala = await c.env.DB.prepare(`
+      SELECT s.nombre_sala, COUNT(*) as cantidad,
+        SUM(d.valor_adquisicion) as valor_total
+      FROM dispositivos d JOIN salas s ON d.sala_actual_id=s.id
+      GROUP BY s.nombre_sala ORDER BY valor_total DESC`).all()
+    const porPropietario = await c.env.DB.prepare(`
+      SELECT p.nombre_propietario, COUNT(*) as cantidad,
+        SUM(d.valor_adquisicion) as valor_total
+      FROM dispositivos d JOIN propietarios p ON d.propietario_id=p.id
+      GROUP BY p.nombre_propietario ORDER BY valor_total DESC`).all()
+    const total = await c.env.DB.prepare(`SELECT COUNT(*) as cantidad, SUM(valor_adquisicion) as valor_total FROM dispositivos`).first()
+    // Aplanamos en un solo array para CSV: una fila por tipo
+    const filas = (porTipo.results || []).map((r: any) => ({
+      categoria: 'Por Tipo', concepto: r.nombre_tipo, cantidad: r.cantidad,
+      valor_total: r.valor_total, valor_promedio: Math.round(r.valor_promedio || 0)
+    })).concat((porSala.results || []).map((r: any) => ({
+      categoria: 'Por Sala', concepto: r.nombre_sala, cantidad: r.cantidad,
+      valor_total: r.valor_total, valor_promedio: null
+    }))).concat((porPropietario.results || []).map((r: any) => ({
+      categoria: 'Por Propietario', concepto: r.nombre_propietario, cantidad: r.cantidad,
+      valor_total: r.valor_total, valor_promedio: null
+    })))
+    return c.json({ success: true, data: filas, meta: { total } })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTE DE NOVEDADES (con filtro opcional por tipo)
+// ============================================================
+reportes.get('/novedades', async (c) => {
+  try {
+    const { tipo_novedad_id, sala_id, desde, hasta } = c.req.query()
+    let where = 'WHERE 1=1'
+    const binds: any[] = []
+    if (tipo_novedad_id) { where += ' AND n.tipo_novedad_id = ?'; binds.push(parseInt(tipo_novedad_id)) }
+    if (sala_id) { where += ' AND d.sala_actual_id = ?'; binds.push(parseInt(sala_id)) }
+    if (desde) { where += ' AND date(n.fecha_novedad) >= date(?)'; binds.push(desde) }
+    if (hasta) { where += ' AND date(n.fecha_novedad) <= date(?)'; binds.push(hasta) }
+    const result = await c.env.DB.prepare(`
+      SELECT n.id, n.fecha_novedad,
+        tn.tipo_novedad,
+        d.codigo_patrimonial, d.marca, d.modelo,
+        td.nombre_tipo,
+        s.nombre_sala,
+        u.nombre_completo as registrado_por,
+        n.descripcion
+      FROM novedades n
+      LEFT JOIN tipos_novedad tn ON n.tipo_novedad_id = tn.id
+      LEFT JOIN dispositivos d ON n.dispositivo_id = d.id
+      LEFT JOIN tipos_dispositivo td ON d.tipo_id = td.id
+      LEFT JOIN salas s ON d.sala_actual_id = s.id
+      LEFT JOIN usuarios u ON n.usuario_registra_id = u.id
+      ${where}
+      ORDER BY n.fecha_novedad DESC LIMIT 500`).bind(...binds).all()
+    return c.json({ success: true, data: result.results })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTE DE PRÉSTAMOS
+// ============================================================
+reportes.get('/prestamos', async (c) => {
+  try {
+    const { estado } = c.req.query()
+    let where = 'WHERE 1=1'
+    const binds: any[] = []
+    if (estado) { where += ' AND pi.estado = ?'; binds.push(estado) }
+    const result = await c.env.DB.prepare(`
+      SELECT pi.id, pi.estudiante_solicitante,
+        pi.fecha_prestamo, pi.fecha_devolucion_esperada, pi.fecha_devolucion_real,
+        pi.estado, pi.observaciones,
+        d.codigo_patrimonial, d.marca, d.modelo,
+        td.nombre_tipo,
+        s.nombre_sala,
+        u.nombre_completo as profesor_autoriza
+      FROM prestamos_internos pi
+      LEFT JOIN dispositivos d ON pi.dispositivo_id = d.id
+      LEFT JOIN tipos_dispositivo td ON d.tipo_id = td.id
+      LEFT JOIN salas s ON d.sala_actual_id = s.id
+      LEFT JOIN profesores pr ON pi.profesor_autoriza_id = pr.id
+      LEFT JOIN usuarios u ON pr.usuario_id = u.id
+      ${where}
+      ORDER BY pi.fecha_prestamo DESC LIMIT 500`).bind(...binds).all()
+    return c.json({ success: true, data: result.results })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
+// ============================================================
+// REPORTE DE PROFESORES (listado con número de salas y dispositivos a cargo)
+// ============================================================
+reportes.get('/profesores', async (c) => {
+  try {
+    const result = await c.env.DB.prepare(`
+      SELECT pr.id, pr.documento_identidad, pr.departamento,
+        u.nombre_completo, u.email, u.activo,
+        (SELECT COUNT(*) FROM salas s WHERE s.profesor_custodio_id = pr.id) as salas_a_cargo,
+        (SELECT COUNT(*) FROM dispositivos d JOIN salas s ON d.sala_actual_id = s.id WHERE s.profesor_custodio_id = pr.id) as dispositivos_a_cargo,
+        (SELECT GROUP_CONCAT(s.nombre_sala, ', ') FROM salas s WHERE s.profesor_custodio_id = pr.id) as salas
+      FROM profesores pr
+      LEFT JOIN usuarios u ON pr.usuario_id = u.id
+      ORDER BY u.nombre_completo`).all()
+    return c.json({ success: true, data: result.results })
+  } catch (e: any) {
+    return c.json({ success: false, error: e.message }, 500)
+  }
+})
+
 // GET /api/reportes/garantias
 reportes.get('/garantias', async (c) => {
   try {
