@@ -10,7 +10,7 @@
     {
       "binding": "DB",
       "database_name": "inventario-escolar-production",
-      "database_id": "local-inventario-db"
+      "database_id": "e90bbc58-56a0-4106-a5af-0a84d734846b"
     }
   ]
 }
